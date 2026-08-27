@@ -14,13 +14,11 @@ try:
 except ImportError:
     CORS = None
 
-try:
-    import finnhub
-except ImportError:
-    finnhub = None
-
 from ta.momentum import RSIIndicator
 from ta.trend import ADXIndicator, CCIIndicator, MACD
+
+from env_config import load_backend_env, path_from_env
+from db import init_schema, list_news
 
 
 # =========================================================
@@ -28,9 +26,19 @@ from ta.trend import ADXIndicator, CCIIndicator, MACD
 # =========================================================
 
 BASE_DIR = Path(__file__).resolve().parent
+load_backend_env(BASE_DIR)
+
 OUTPUT_DIR = BASE_DIR / "outputs"
-DEFAULT_MODEL_PATH = BASE_DIR / "models" / "multimodal" / "window_180" / "A2C.zip"
-DEFAULT_TRANSFORMER_PATH = OUTPUT_DIR / "multimodal_transformer_latest.pt"
+DEFAULT_MODEL_PATH = path_from_env(
+    "MODEL_PATH",
+    BASE_DIR / "models" / "multimodal" / "window_180" / "A2C.zip",
+    BASE_DIR,
+)
+DEFAULT_TRANSFORMER_PATH = path_from_env(
+    "TRANSFORMER_PATH",
+    OUTPUT_DIR / "multimodal_transformer_latest.pt",
+    BASE_DIR,
+)
 
 TICKERS = [
     "AAPL",
@@ -50,10 +58,7 @@ BENCHMARK_RESULTS_PATH = OUTPUT_DIR / "benchmark_comparison_results.csv"
 CURVES_PATH = OUTPUT_DIR / "benchmark_equity_drawdown_curves.csv"
 PREDICTIONS_PATH = OUTPUT_DIR / "multimodal_daily_predictions.csv"
 
-FINNHUB_API_KEY = os.getenv(
-    "FINNHUB_API_KEY",
-    "d7v50j9r01qp7l712mq0d7v50j9r01qp7l712mqg"
-)
+init_schema()
 
 app = Flask(__name__)
 
@@ -229,37 +234,7 @@ def add_dashboard_indicators(df):
 
 def fetch_news(ticker, days):
 
-    if finnhub is None:
-        return []
-
-    client = finnhub.Client(api_key=FINNHUB_API_KEY)
-
-    end_date = pd.Timestamp.today().normalize()
-    start_date = end_date - pd.Timedelta(days=int(days))
-
-    articles = client.company_news(
-        ticker,
-        _from=start_date.strftime("%Y-%m-%d"),
-        to=end_date.strftime("%Y-%m-%d")
-    )
-
-    rows = []
-
-    for article in articles:
-        rows.append({
-            "datetime": pd.to_datetime(
-                article.get("datetime"),
-                unit="s"
-            ).strftime("%Y-%m-%d")
-            if article.get("datetime") is not None
-            else None,
-            "headline": article.get("headline"),
-            "source": article.get("source"),
-            "url": article.get("url"),
-            "summary": article.get("summary"),
-        })
-
-    return rows
+    return list_news(ticker, days)
 
 
 # =========================================================
@@ -389,6 +364,12 @@ def run_predictions(payload):
 # ROUTES
 # =========================================================
 
+@app.get("/health")
+def liveness():
+
+    return jsonify({"status": "ok"}), 200
+
+
 @app.get("/api/health")
 def health():
 
@@ -504,7 +485,7 @@ def files():
 
 if __name__ == "__main__":
     app.run(
-        host="127.0.0.1",
+        host="0.0.0.0",
         port=5000,
         debug=True
     )

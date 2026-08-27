@@ -1,0 +1,11 @@
+node_modules
+dist
+dist-ssr
+.output
+.vinxi
+.tanstack
+.nitro
+.wrangler
+*.local
+*.log
+package-lock copy.json
