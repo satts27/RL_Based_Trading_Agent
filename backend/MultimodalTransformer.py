@@ -8,8 +8,11 @@ import finnhub
 import torch
 import torch.nn as nn
 
+import os
 from pathlib import Path
 from datetime import datetime, timedelta
+
+from env_config import load_backend_env
 
 from transformers import (
     AutoTokenizer,
@@ -78,7 +81,8 @@ PRICE_FEATURES = [
     "adx"
 ]
 
-FINNHUB_API_KEY = "d7v50j9r01qp7l712mq0d7v50j9r01qp7l712mqg"
+load_backend_env(Path(__file__).resolve().parent)
+FINNHUB_API_KEY = os.getenv("FINNHUB_API_KEY", "").strip()
 
 FINBERT_MODEL = "ProsusAI/finbert"
 FINBERT_REVISION = "7db323f79b751944bcfa66298ec06977e4518306"

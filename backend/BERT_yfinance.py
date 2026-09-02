@@ -6,8 +6,11 @@ import pandas as pd
 import yfinance as yf
 import finnhub
 
+import os
 from pathlib import Path
 from datetime import datetime, timedelta
+
+from env_config import load_backend_env
 
 import gymnasium as gym
 from gymnasium import spaces
@@ -123,7 +126,8 @@ class TrainingProgressCallback(BaseCallback):
 # FINNHUB CLIENT
 # =========================================================
 
-FINNHUB_API_KEY = "d7v50j9r01qp7l712mq0d7v50j9r01qp7l712mqg"
+load_backend_env(Path(__file__).resolve().parent)
+FINNHUB_API_KEY = os.getenv("FINNHUB_API_KEY", "").strip()
 
 finnhub_client = finnhub.Client(
     api_key=FINNHUB_API_KEY
