@@ -37,6 +37,8 @@ from ta.momentum import RSIIndicator
 
 import matplotlib.pyplot as plt
 
+from mlflow_tracking import log_artifact, log_metrics, start_run
+
 
 # =========================================================
 # CONFIG
@@ -733,24 +735,47 @@ def run_ensemble_strategy(df):
                 flush=True
             )
 
-            model = train_model(
-                model_name,
-                train_env
-            )
+            timesteps = {
+                "A2C": A2C_TIMESTEPS,
+                "PPO": PPO_TIMESTEPS,
+                "DDPG": DDPG_TIMESTEPS,
+            }[model_name]
+            with start_run(
+                run_name=f"window-{window_number}-{model_name}",
+                params={
+                    "algorithm": model_name,
+                    "timesteps": timesteps,
+                    "seed": SEED,
+                    "iteration": i,
+                    "window": window_number,
+                    "validation_start": str(validation_start),
+                    "validation_end": str(validation_end),
+                    "trade_end": str(trade_end),
+                },
+            ):
+                model = train_model(
+                    model_name,
+                    train_env
+                )
 
-            sharpe, final_value = validate_model(
-                model,
-                validation_env
-            )
+                sharpe, final_value = validate_model(
+                    model,
+                    validation_env
+                )
 
-            sharpe_scores[model_name] = sharpe
-            final_values[model_name] = final_value
+                sharpe_scores[model_name] = sharpe
+                final_values[model_name] = final_value
 
-            model_dir = MODEL_DIR / f"window_{i}"
-            model_dir.mkdir(parents=True, exist_ok=True)
-            model_path = model_dir / f"{model_name}.zip"
-            model.save(model_path)
-            model_paths[model_name] = str(model_path)
+                model_dir = MODEL_DIR / f"window_{i}"
+                model_dir.mkdir(parents=True, exist_ok=True)
+                model_path = model_dir / f"{model_name}.zip"
+                model.save(model_path)
+                model_paths[model_name] = str(model_path)
+                log_metrics({
+                    "validation_sharpe": sharpe,
+                    "validation_final_value": final_value,
+                })
+                log_artifact(model_path, artifact_path="models")
 
             print(
                 f"{model_name} Sharpe: {sharpe:.4f}; "
@@ -833,7 +858,25 @@ def main():
 
     print(df.columns)
 
-    run_ensemble_strategy(df)
+    with start_run(
+        experiment_name="baseline",
+        run_name="baseline-ensemble",
+        params={
+            "tickers": ",".join(TICKERS),
+            "start_date": START_DATE,
+            "end_date": END_DATE,
+            "rebalance_window": REBALANCE_WINDOW,
+            "validation_window": VALIDATION_WINDOW,
+            "test_window": TEST_WINDOW,
+            "initial_balance": INITIAL_BALANCE,
+            "seed": SEED,
+        },
+        tags={"workflow": "baseline"},
+    ):
+        run_ensemble_strategy(df)
+        summary_path = OUTPUT_DIR / "ensemble_summary.csv"
+        if summary_path.is_file():
+            log_artifact(summary_path, artifact_path="summaries")
 
 
 if __name__ == "__main__":

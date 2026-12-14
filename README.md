@@ -82,59 +82,91 @@ State = [Balance, Holdings, Multimodal Embedding (Transformer)]
 
 ## 🔧 Installation
 
-```bash
-git clone https://github.com/your-username/multimodal-rl-trading.git
-cd multimodal-rl-trading
-pip install -r requirements.txt
-```
+### Prerequisites
 
-### Requirements
+- Python 3
+- Node.js and npm
 
-```
-torch>=2.0
-stable-baselines3
-gymnasium
-yfinance
-transformers
-finnhub-python
-pandas
-numpy
-ta
-```
-
----
-
-## 🚀 Usage
-
-### 1. Data Collection
+From the repository root, install the Python dependencies:
 
 ```bash
-# Fetch market data and news headlines
-python data/fetch_market_data.py --tickers AAPL MSFT GOOGL AMZN META --start 2020-01-01 --end 2024-01-01
-python data/fetch_news.py --tickers AAPL MSFT GOOGL AMZN META
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 ```
 
-### 2. Train FinBERT-Augmented RL
+On Windows PowerShell, activate the environment with
+`.venv\Scripts\Activate.ps1`.
+
+Install the frontend dependencies:
 
 ```bash
-python train.py --mode finbert --tickers AAPL MSFT GOOGL AMZN META
+cd frontend
+npm ci
+cd ..
 ```
 
-### 3. Train Multimodal Transformer RL
+### Run the dashboard
+
+Start the Flask API in one terminal from the repository root:
 
 ```bash
-# Pre-train the multimodal transformer
-python pretrain_transformer.py --window 30
-
-# Train the RL agents with multimodal state
-python train.py --mode multimodal --tickers AAPL MSFT GOOGL AMZN META
+source .venv/bin/activate
+cd backend
+python dashboard_backend.py
 ```
 
-### 4. Evaluate on Holdout Period
+The API runs at http://127.0.0.1:5000. In a second terminal, start the frontend:
 
 ```bash
-python evaluate.py --mode multimodal --holdout_days 30
+cd frontend
+npm run dev
 ```
+
+Open the local URL printed by Vite. The frontend uses the local API by default;
+set `VITE_API_BASE` if the API is hosted at a different address.
+
+The dashboard fetches current market data from Yahoo Finance. News features use
+Finnhub and may require a `FINNHUB_API_KEY` environment variable. The prediction
+endpoint also requires a trained model and transformer checkpoint in the paths
+expected by the backend.
+
+### Train the models
+
+Training commands run from `backend/` and download market data as needed. Activate
+the virtual environment first, then run the desired experiment:
+
+```bash
+cd backend
+python Baseline_yfinance.py
+python BERT_yfinance.py
+python MultimodalTransformer.py
+```
+
+Training can take a long time and may download FinBERT model files. Generated
+models and output data are saved under `backend/models/` and `backend/outputs/`.
+
+### MLflow experiment tracking
+
+Existing runs are imported from the saved summaries and model files; this does not
+retrain them. Run once from `backend/`:
+
+```bash
+python track_existing_experiments.py
+```
+
+New training runs are automatically logged to the `baseline`, `finbert`, and
+`multimodal` MLflow experiments, including parameters, validation metrics, and
+model artifacts. Start the local MLflow UI from `backend/`:
+
+```bash
+python -m mlflow server --backend-store-uri sqlite:///mlflow.db \
+  --host 127.0.0.1 --port 5001
+```
+
+Open http://127.0.0.1:5001 to compare runs. The local tracking store is
+`backend/mlflow.db` with artifacts in `backend/mlruns`; set
+`MLFLOW_TRACKING_URI` to use a remote MLflow server.
 
 ## 🧠 Methodology
 

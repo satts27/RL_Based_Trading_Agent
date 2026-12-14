@@ -1,0 +1,13 @@
+flask
+flask-cors
+finnhub-python
+gymnasium
+matplotlib
+mlflow
+numpy
+pandas
+stable-baselines3
+ta
+torch
+transformers
+yfinance

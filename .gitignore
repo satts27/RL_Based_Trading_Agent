@@ -1,0 +1,6 @@
+*.zip
+*.pt
+.env
+*.py[cod]
+__pycache__/
+/backend/outputs/*.csv

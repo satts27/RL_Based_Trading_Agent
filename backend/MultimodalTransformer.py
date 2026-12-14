@@ -29,6 +29,8 @@ from gymnasium import spaces
 from ta.trend import MACD, CCIIndicator, ADXIndicator
 from ta.momentum import RSIIndicator
 
+from mlflow_tracking import log_artifact, log_metrics, start_run
+
 
 # =========================================================
 # CONFIG
@@ -989,6 +991,11 @@ def pretrain_transformer(
             f"{average_loss:.6f}",
             flush=True
         )
+        if np.isfinite(average_loss):
+            log_metrics(
+                {"pretraining_average_loss": average_loss},
+                step=epoch + 1,
+            )
 
         torch.save(
             {
@@ -1347,30 +1354,49 @@ def run_multimodal_ensemble(
                 )
             ])
 
-            model = train_rl_model(
-                model_name,
-                train_env,
-                model_timesteps[model_name]
-            )
+            with start_run(
+                run_name=f"window-{window_number}-{model_name}",
+                params={
+                    "algorithm": model_name,
+                    "timesteps": model_timesteps[model_name],
+                    "seed": 42,
+                    "ticker": ticker,
+                    "iteration": i,
+                    "window": window_number,
+                    "validation_start": str(validation_start),
+                    "validation_end": str(validation_end),
+                    "trade_end": str(trade_end),
+                },
+            ):
+                model = train_rl_model(
+                    model_name,
+                    train_env,
+                    model_timesteps[model_name]
+                )
 
-            validation_env = EmbeddingTradingEnv(
-                transformer,
-                validation_dataset
-            )
+                validation_env = EmbeddingTradingEnv(
+                    transformer,
+                    validation_dataset
+                )
 
-            sharpe, final_value = validate_rl_model(
-                model,
-                validation_env
-            )
+                sharpe, final_value = validate_rl_model(
+                    model,
+                    validation_env
+                )
 
-            sharpe_scores[model_name] = sharpe
-            final_values[model_name] = final_value
+                sharpe_scores[model_name] = sharpe
+                final_values[model_name] = final_value
 
-            model_dir = MODEL_DIR / f"window_{i}"
-            model_dir.mkdir(parents=True, exist_ok=True)
-            model_path = model_dir / f"{model_name}.zip"
-            model.save(model_path)
-            model_paths[model_name] = str(model_path)
+                model_dir = MODEL_DIR / f"window_{i}"
+                model_dir.mkdir(parents=True, exist_ok=True)
+                model_path = model_dir / f"{model_name}.zip"
+                model.save(model_path)
+                model_paths[model_name] = str(model_path)
+                log_metrics({
+                    "validation_sharpe": sharpe,
+                    "validation_final_value": final_value,
+                })
+                log_artifact(model_path, artifact_path="models")
 
             print(
                 f"{model_name} Sharpe: {sharpe:.4f}; "
@@ -1502,28 +1528,61 @@ def main():
         price_input_dim=len(PRICE_FEATURES)
     ).to(DEVICE)
 
-    print("Pretraining transformer...", flush=True)
+    with start_run(
+        experiment_name="multimodal",
+        run_name=f"multimodal-{args.ticker}-ensemble",
+        params={
+            "ticker": args.ticker,
+            "start_date": START_DATE,
+            "end_date": END_DATE,
+            "epochs": args.epochs,
+            "a2c_timesteps": args.a2c_timesteps,
+            "ppo_timesteps": args.timesteps,
+            "ddpg_timesteps": args.ddpg_timesteps,
+            "window_size": WINDOW_SIZE,
+            "rebalance_window": REBALANCE_WINDOW,
+            "validation_window": VALIDATION_WINDOW,
+            "test_window": TEST_WINDOW,
+            "seed": 42,
+            "finbert_model": FINBERT_MODEL,
+            "finbert_revision": FINBERT_REVISION,
+        },
+        tags={"workflow": "multimodal"},
+    ):
+        print("Pretraining transformer...", flush=True)
 
-    pretrain_transformer(
-        model,
-        dataloader,
-        epochs=args.epochs
-    )
+        pretrain_transformer(
+            model,
+            dataloader,
+            epochs=args.epochs
+        )
+        log_artifact(
+            OUTPUT_DIR / "multimodal_transformer_latest.pt",
+            artifact_path="transformer",
+        )
+        progress_path = OUTPUT_DIR / "multimodal_pretrain_progress.csv"
+        if progress_path.is_file():
+            log_artifact(progress_path, artifact_path="training")
 
-    print("Starting multimodal RL ensemble...", flush=True)
+        print("Starting multimodal RL ensemble...", flush=True)
 
-    ensemble_summary = run_multimodal_ensemble(
-        model,
-        final_df,
-        args.ticker,
-        args.a2c_timesteps,
-        args.timesteps,
-        args.ddpg_timesteps
-    )
+        ensemble_summary = run_multimodal_ensemble(
+            model,
+            final_df,
+            args.ticker,
+            args.a2c_timesteps,
+            args.timesteps,
+            args.ddpg_timesteps
+        )
 
-    print(ensemble_summary)
+        if not ensemble_summary.empty:
+            log_artifact(
+                OUTPUT_DIR / "multimodal_ensemble_summary.csv",
+                artifact_path="summaries",
+            )
+        print(ensemble_summary)
 
-    print("Training completed", flush=True)
+        print("Training completed", flush=True)
 
 
 if __name__ == "__main__":
