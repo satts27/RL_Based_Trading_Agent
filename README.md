@@ -151,18 +151,30 @@ The dashboard API exposes `/api/ingestion/status` for the latest collector run.
 
 ### Nightly ingestion with GitHub Actions
 
-The workflow at `.github/workflows/nightly-ingestion.yml` runs daily at 02:30
-UTC and can also be started manually from the repository's **Actions** tab.
+The workflow at `.github/workflows/nightly-ingestion.yml` runs ingestion daily
+at 02:30 UTC and can also be started manually from the repository's **Actions** tab.
 Commit it to the default branch and make sure GitHub Actions is enabled for the
 repository; scheduled workflows run from the default branch.
-Before enabling it, add these values under **Settings → Secrets and variables
-→ Actions**:
+Before enabling it, add these values under **Settings → Secrets and variables → Actions**:
 
 - Repository secret `MONGODB_URI`
 - Repository secret `FINNHUB_API_KEY`
 - Repository variable `MONGODB_DATABASE` (optional; defaults to `mlops_repe`)
 
-Keep the `.env` file out of GitHub; the workflow uses Actions secrets instead.
+### Push tests and email updates
+
+The workflow at `.github/workflows/push-tests-email.yml` runs the ingestion and
+backend tests on every push, then emails their outcomes and a link to the run.
+Add these under **Settings → Secrets and variables → Actions**:
+
+- Repository variable `SMTP_HOST` and optionally `SMTP_PORT` (defaults to `587`)
+- Repository secrets `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_TO`
+- Optional repository secret `SMTP_FROM` (defaults to `SMTP_USERNAME`)
+
+Set `SMTP_TO` to the intended recipient and use your mail provider's SMTP host
+and an app password or SMTP-specific credential for `SMTP_PASSWORD`. Keep the
+`.env` file and SMTP credentials out of GitHub source control.
+
 For MongoDB Atlas, configure network access for the runner. GitHub-hosted runner
 IP addresses change, so use a self-hosted runner with stable egress or another
 restricted network option rather than leaving broad access enabled.
