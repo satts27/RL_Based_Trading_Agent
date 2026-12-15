@@ -162,6 +162,65 @@ in memory, so repeated predictions can reuse them until that worker restarts.
 
 Stop the services with `docker compose down`.
 
+### Run the Flask API on Kubernetes
+
+The initial Kubernetes setup deploys the Flask dashboard API with two replicas.
+Its HPA scales from 2 to 5 replicas when average CPU usage exceeds 70% of the
+requested CPU. CPU requests and limits are configured on the Deployment, and
+the HPA requires Metrics Server to be installed in the cluster. For Minikube,
+enable it with `minikube addons enable metrics-server`; for other local
+clusters, install or enable that cluster's Metrics Server.
+
+Build the API image from the repository root:
+
+```bash
+docker build -f backend/Dockerfile -t rl-trading-api:dev .
+```
+
+Make the image available to your local cluster. Docker Desktop can use its
+local image directly. For Minikube or kind, load it with the matching command:
+
+```bash
+minikube image load rl-trading-api:dev
+# or
+kind load docker-image rl-trading-api:dev
+```
+
+Create a Kubernetes Secret from the private `.env` file (which must contain
+`MONGODB_URI`), then apply the manifests:
+
+```bash
+kubectl create secret generic rl-trading-secrets \
+  --from-env-file=.env \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f k8s/
+```
+
+Access the API locally and check the rollout and autoscaler:
+
+```bash
+kubectl port-forward service/rl-trading-api 5000:5000
+kubectl rollout status deployment/rl-trading-api
+kubectl get hpa rl-trading-api --watch
+```
+
+Deployments use a rolling update with `maxUnavailable: 0`, one extra surge pod,
+and readiness probes. For an application update, build and load a uniquely
+tagged image, then change the image on the Deployment; wait for the rollout
+before considering the update complete:
+
+```bash
+docker build -f backend/Dockerfile -t rl-trading-api:dev-v2 .
+# Load rl-trading-api:dev-v2 into Minikube or kind if applicable.
+kubectl set image deployment/rl-trading-api \
+  api=rl-trading-api:dev-v2
+kubectl rollout status deployment/rl-trading-api
+```
+
+The API is the first HPA target because it is part of the default Compose
+stack. The optional inference service can be added as a separate workload once
+its model-memory and scaling requirements are defined.
+
 ### Train the models
 
 Before training, populate MongoDB with enough historical data. From the
