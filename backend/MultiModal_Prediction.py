@@ -7,11 +7,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
-import yfinance as yf
 
 from stable_baselines3 import A2C, DDPG, PPO
 
 import MultimodalTransformer as multimodal
+from mongodb_data import load_market_data, load_news_data
 
 
 MODEL_LOADERS = {
@@ -40,66 +40,18 @@ def download_recent_prices(ticker, end_date, lookback_days):
     end_timestamp = pd.to_datetime(end_date)
     start_timestamp = end_timestamp - pd.Timedelta(days=lookback_days)
 
-    df = yf.download(
-        ticker,
-        start=start_timestamp.strftime("%Y-%m-%d"),
-        end=(end_timestamp + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
-        auto_adjust=False,
-        progress=False
+    return load_market_data(
+        [ticker],
+        start_timestamp,
+        end_timestamp,
     )
-
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-
-    if df.empty:
-        raise RuntimeError(f"No yfinance price data found for {ticker}.")
-
-    df = df.reset_index()
-    df["tic"] = ticker
-
-    df = df.rename(columns={
-        "Date": "datadate",
-        "Open": "open",
-        "High": "high",
-        "Low": "low",
-        "Close": "close",
-        "Adj Close": "adjcp",
-        "Volume": "volume",
-    })
-
-    df["datadate"] = pd.to_datetime(df["datadate"]).dt.normalize()
-
-    return df
 
 
 def fetch_recent_news(ticker, start_date, end_date):
 
-    news = multimodal.finnhub_client.company_news(
-        ticker,
-        _from=pd.to_datetime(start_date).strftime("%Y-%m-%d"),
-        to=pd.to_datetime(end_date).strftime("%Y-%m-%d")
-    )
-
-    records = []
-
-    for article in news:
-
-        headline = article.get("headline", "")
-        timestamp = article.get("datetime", None)
-
-        if timestamp is None or len(headline.strip()) == 0:
-            continue
-
-        records.append({
-            "datadate": pd.to_datetime(
-                timestamp,
-                unit="s"
-            ).normalize(),
-            "tic": ticker,
-            "headline": headline,
-        })
-
-    return pd.DataFrame(records)
+    return load_news_data(ticker, start_date, end_date)[
+        ["datadate", "tic", "headline"]
+    ]
 
 
 def build_recent_news_embeddings(ticker, start_date, end_date):

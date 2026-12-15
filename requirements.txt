@@ -1,11 +1,14 @@
 flask
 flask-cors
+certifi
 finnhub-python
 gymnasium
 matplotlib
 mlflow
 numpy
 pandas
+pymongo
+python-dotenv
 stable-baselines3
 ta
 torch

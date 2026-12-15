@@ -126,15 +126,50 @@ npm run dev
 Open the local URL printed by Vite. The frontend uses the local API by default;
 set `VITE_API_BASE` if the API is hosted at a different address.
 
-The dashboard fetches current market data from Yahoo Finance. News features use
-Finnhub and may require a `FINNHUB_API_KEY` environment variable. The prediction
-endpoint also requires a trained model and transformer checkpoint in the paths
-expected by the backend.
+The dashboard, prediction endpoint, and training scripts read market data and
+news from MongoDB. Configure `MONGODB_URI` in the repository-root `.env` file;
+`MONGODB_DATABASE` defaults to `mlops_repe`. Set `FINNHUB_API_KEY` there for
+the ingestion job to collect news. Keep `.env` private and do not commit it.
 
 ### Train the models
 
-Training commands run from `backend/` and download market data as needed. Activate
-the virtual environment first, then run the desired experiment:
+Before training, populate MongoDB with enough historical data. From the
+repository root, run an initial backfill (the example covers 450 calendar days):
+
+```bash
+python ingestion/collect_market_data.py --profile bootstrap \
+  --lookback-days 450 --news-days 365
+```
+
+Run the collector nightly to keep the shared dataset current:
+
+```bash
+python ingestion/collect_market_data.py --profile nightly
+```
+
+The dashboard API exposes `/api/ingestion/status` for the latest collector run.
+
+### Nightly ingestion with GitHub Actions
+
+The workflow at `.github/workflows/nightly-ingestion.yml` runs daily at 02:30
+UTC and can also be started manually from the repository's **Actions** tab.
+Commit it to the default branch and make sure GitHub Actions is enabled for the
+repository; scheduled workflows run from the default branch.
+Before enabling it, add these values under **Settings → Secrets and variables
+→ Actions**:
+
+- Repository secret `MONGODB_URI`
+- Repository secret `FINNHUB_API_KEY`
+- Repository variable `MONGODB_DATABASE` (optional; defaults to `mlops_repe`)
+
+Keep the `.env` file out of GitHub; the workflow uses Actions secrets instead.
+For MongoDB Atlas, configure network access for the runner. GitHub-hosted runner
+IP addresses change, so use a self-hosted runner with stable egress or another
+restricted network option rather than leaving broad access enabled.
+
+Training commands run from `backend/` and use MongoDB rather than fetching
+market data from the providers. Activate the virtual environment first, then
+run the desired experiment:
 
 ```bash
 cd backend
@@ -142,6 +177,10 @@ python Baseline_yfinance.py
 python BERT_yfinance.py
 python MultimodalTransformer.py
 ```
+
+For BERT and multimodal training, pass `--refresh-data` to rebuild an existing
+cached dataset from the latest MongoDB data; without it, those scripts reuse
+their saved dataset for repeatable runs.
 
 Training can take a long time and may download FinBERT model files. Generated
 models and output data are saved under `backend/models/` and `backend/outputs/`.

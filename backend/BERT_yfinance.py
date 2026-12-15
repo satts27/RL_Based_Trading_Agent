@@ -3,8 +3,6 @@ from __future__ import annotations
 import argparse
 import numpy as np
 import pandas as pd
-import yfinance as yf
-import finnhub
 
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -24,6 +22,7 @@ from ta.momentum import RSIIndicator
 from transformers import pipeline
 
 from mlflow_tracking import log_artifact, log_metrics, start_run
+from mongodb_data import load_market_data, load_news_data
 
 
 # =========================================================
@@ -122,17 +121,6 @@ class TrainingProgressCallback(BaseCallback):
 
 
 # =========================================================
-# FINNHUB CLIENT
-# =========================================================
-
-FINNHUB_API_KEY = "d7v50j9r01qp7l712mq0d7v50j9r01qp7l712mqg"
-
-finnhub_client = finnhub.Client(
-    api_key=FINNHUB_API_KEY
-)
-
-
-# =========================================================
 # FINBERT
 # =========================================================
 
@@ -162,63 +150,9 @@ print(
 
 def download_price_data():
 
-    all_data = []
-
-    for ticker_number, ticker in enumerate(TICKERS, start=1):
-
-        print(
-            f"Downloading prices for {ticker} "
-            f"({ticker_number}/{len(TICKERS)})",
-            flush=True
-        )
-
-        df = yf.download(
-            ticker,
-            start=START_DATE,
-            end=END_DATE,
-            auto_adjust=False
-        )
-
-        if isinstance(df.columns, pd.MultiIndex):
-            df.columns = df.columns.get_level_values(0)
-
-        if df.empty:
-            print(f"Skipping {ticker}: no downloaded rows", flush=True)
-            continue
-
-        df = df.reset_index()
-
-        df["tic"] = ticker
-
-        df = df.rename(columns={
-            "Date": "datadate",
-            "Open": "open",
-            "High": "high",
-            "Low": "low",
-            "Close": "close",
-            "Adj Close": "adjcp",
-            "Volume": "volume"
-        })
-
-        df["datadate"] = pd.to_datetime(df["datadate"])
-
-        all_data.append(df)
-
-        print(
-            f"Downloaded {len(df):,} price rows for {ticker}",
-            flush=True
-        )
-
-    if len(all_data) == 0:
-        raise RuntimeError("No price data was downloaded from yfinance.")
-
-    final_df = pd.concat(all_data)
-
-    final_df = final_df.sort_values(
-        ["datadate", "tic"]
-    ).reset_index(drop=True)
-
-    return final_df
+    frame = load_market_data(TICKERS, START_DATE, END_DATE)
+    print(f"Loaded {len(frame):,} market rows from MongoDB", flush=True)
+    return frame
 
 
 # =========================================================
@@ -247,37 +181,22 @@ def sentiment_to_score(result):
 
 def fetch_news_for_ticker(ticker):
 
-    print(f"Fetching news for {ticker}", flush=True)
-
-    news = finnhub_client.company_news(
-        ticker,
-        _from=START_DATE,
-        to=END_DATE
-    )
+    print(f"Reading news for {ticker} from MongoDB", flush=True)
+    news = load_news_data(ticker, START_DATE, END_DATE)
 
     print(
-        f"Fetched {len(news):,} news articles for {ticker}",
+        f"Loaded {len(news):,} news articles for {ticker}",
         flush=True
     )
 
     records = []
 
-    for article_number, article in enumerate(news, start=1):
-
-        headline = article.get("headline", "")
-
-        timestamp = article.get("datetime", None)
-
-        if timestamp is None:
+    for article_number, article in enumerate(news.itertuples(index=False), start=1):
+        headline = article.headline
+        if not isinstance(headline, str) or not headline.strip():
             continue
 
-        if len(headline.strip()) == 0:
-            continue
-
-        date = pd.to_datetime(
-            timestamp,
-            unit="s"
-        ).date()
+        date = article.datadate.date()
 
         try:
 
@@ -373,6 +292,15 @@ def build_sentiment_dataset():
 
 
 def add_technical_indicators(df):
+
+    indicator_columns = ["macd", "rsi", "cci", "adx"]
+    if (
+        all(column in df.columns for column in indicator_columns)
+        and df[indicator_columns].notna().all().all()
+    ):
+        return df.sort_values(
+            ["datadate", "tic"]
+        ).reset_index(drop=True).bfill()
 
     dfs = []
 

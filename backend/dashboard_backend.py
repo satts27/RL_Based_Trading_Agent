@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import os
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import yfinance as yf
 from flask import Flask, jsonify, request
 
 try:
@@ -14,13 +12,14 @@ try:
 except ImportError:
     CORS = None
 
-try:
-    import finnhub
-except ImportError:
-    finnhub = None
-
 from ta.momentum import RSIIndicator
 from ta.trend import ADXIndicator, CCIIndicator, MACD
+from pymongo.errors import PyMongoError
+
+if __package__:
+    from .mongodb_data import get_mongo_database, load_market_data, load_news_data
+else:
+    from mongodb_data import get_mongo_database, load_market_data, load_news_data
 
 
 # =========================================================
@@ -49,11 +48,6 @@ SUMMARY_FILES = {
 BENCHMARK_RESULTS_PATH = OUTPUT_DIR / "benchmark_comparison_results.csv"
 CURVES_PATH = OUTPUT_DIR / "benchmark_equity_drawdown_curves.csv"
 PREDICTIONS_PATH = OUTPUT_DIR / "multimodal_daily_predictions.csv"
-
-FINNHUB_API_KEY = os.getenv(
-    "FINNHUB_API_KEY",
-    "d7v50j9r01qp7l712mq0d7v50j9r01qp7l712mqg"
-)
 
 app = Flask(__name__)
 
@@ -158,36 +152,11 @@ def download_market_data(ticker, lookback_days):
 
     end_date = pd.Timestamp.today().normalize()
     start_date = end_date - pd.Timedelta(days=int(lookback_days))
-
-    df = yf.download(
-        ticker,
-        start=start_date.strftime("%Y-%m-%d"),
-        end=(end_date + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
-        auto_adjust=False,
-        progress=False
+    warmup_start = start_date - pd.Timedelta(days=60)
+    df = load_market_data([ticker], warmup_start, end_date)
+    return df.rename(
+        columns={"datadate": "date", "adjcp": "adj_close"}
     )
-
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-
-    if df.empty:
-        raise RuntimeError(f"No yfinance data found for {ticker}.")
-
-    df = df.reset_index()
-
-    df = df.rename(columns={
-        "Date": "date",
-        "Open": "open",
-        "High": "high",
-        "Low": "low",
-        "Close": "close",
-        "Adj Close": "adj_close",
-        "Volume": "volume",
-    })
-
-    df["date"] = pd.to_datetime(df["date"]).dt.normalize()
-
-    return df
 
 
 def add_dashboard_indicators(df):
@@ -229,37 +198,19 @@ def add_dashboard_indicators(df):
 
 def fetch_news(ticker, days):
 
-    if finnhub is None:
-        return []
-
-    client = finnhub.Client(api_key=FINNHUB_API_KEY)
-
     end_date = pd.Timestamp.today().normalize()
     start_date = end_date - pd.Timedelta(days=int(days))
-
-    articles = client.company_news(
-        ticker,
-        _from=start_date.strftime("%Y-%m-%d"),
-        to=end_date.strftime("%Y-%m-%d")
-    )
-
-    rows = []
-
-    for article in articles:
-        rows.append({
-            "datetime": pd.to_datetime(
-                article.get("datetime"),
-                unit="s"
-            ).strftime("%Y-%m-%d")
-            if article.get("datetime") is not None
-            else None,
-            "headline": article.get("headline"),
-            "source": article.get("source"),
-            "url": article.get("url"),
-            "summary": article.get("summary"),
-        })
-
-    return rows
+    news = load_news_data(ticker, start_date, end_date)
+    return [
+        {
+            "datetime": row.datadate.strftime("%Y-%m-%d"),
+            "headline": row.headline,
+            "source": row.source,
+            "url": row.url,
+            "summary": row.summary,
+        }
+        for row in news.itertuples(index=False)
+    ]
 
 
 # =========================================================
@@ -271,7 +222,10 @@ def load_prediction_module():
     global _prediction_module
 
     if _prediction_module is None:
-        import MultiModal_Prediction as predictor
+        if __package__:
+            from . import MultiModal_Prediction as predictor
+        else:
+            import MultiModal_Prediction as predictor
 
         _prediction_module = predictor
 
@@ -437,25 +391,28 @@ def market(ticker):
     include_news = request.args.get("include_news", "true").lower() != "false"
     news_days = int(request.args.get("news_days", 7))
 
-    price_df = download_market_data(
-        ticker.upper(),
-        lookback_days
-    )
-
-    price_df = add_dashboard_indicators(price_df)
-
-    latest = price_df.iloc[-1].to_dict()
+    try:
+        price_df = download_market_data(ticker.upper(), lookback_days)
+        price_df = add_dashboard_indicators(price_df)
+        latest = price_df.iloc[-1].to_dict()
+        news_rows = (
+            fetch_news(ticker.upper(), news_days)
+            if include_news
+            else []
+        )
+    except (PyMongoError, RuntimeError) as error:
+        app.logger.exception("MongoDB market data read failed.")
+        return jsonify({"error": str(error), "source": "mongodb"}), 503
 
     return jsonify({
         "ticker": ticker.upper(),
+        "source": "mongodb",
         "latest": {
             key: clean_value(value)
             for key, value in latest.items()
         },
         "history": frame_to_records(price_df.tail(90)),
-        "news": fetch_news(ticker.upper(), news_days)
-        if include_news
-        else [],
+        "news": news_rows,
     })
 
 
@@ -464,10 +421,32 @@ def news(ticker):
 
     days = int(request.args.get("days", 7))
 
+    try:
+        news_rows = fetch_news(ticker.upper(), days)
+    except (PyMongoError, RuntimeError) as error:
+        app.logger.exception("MongoDB news read failed.")
+        return jsonify({"error": str(error), "source": "mongodb"}), 503
+
     return jsonify({
         "ticker": ticker.upper(),
-        "news": fetch_news(ticker.upper(), days),
+        "source": "mongodb",
+        "news": news_rows,
     })
+
+
+@app.get("/api/ingestion/status")
+def ingestion_status():
+
+    try:
+        database = get_mongo_database()
+        run = database.ingestion_runs.find_one(
+            {}, {"_id": 0}, sort=[("started_at", -1)]
+        )
+    except (PyMongoError, RuntimeError) as error:
+        app.logger.exception("MongoDB ingestion status read failed.")
+        return jsonify({"error": str(error), "source": "mongodb"}), 503
+
+    return jsonify({"source": "mongodb", "latest_run": run})
 
 
 @app.get("/api/summaries")

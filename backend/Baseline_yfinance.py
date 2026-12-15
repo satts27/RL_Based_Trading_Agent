@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Native RL Trading Pipeline using:
-- yfinance
+- MongoDB market data
 - gymnasium
 - stable-baselines3
 - ta (technical indicators)
@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import yfinance as yf
 from dataclasses import dataclass
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -38,6 +37,7 @@ from ta.momentum import RSIIndicator
 import matplotlib.pyplot as plt
 
 from mlflow_tracking import log_artifact, log_metrics, start_run
+from mongodb_data import load_market_data
 
 
 # =========================================================
@@ -133,51 +133,9 @@ class TrainingProgressCallback(BaseCallback):
 
 def download_data(tickers, start, end):
 
-    all_data = []
-
-    for ticker in tickers:
-
-        print(f"Downloading {ticker}")
-
-        df = yf.download(
-            ticker,
-            start=start,
-            end=end,
-            auto_adjust=False
-        )
-
-        if isinstance(df.columns, pd.MultiIndex):
-            df.columns = df.columns.get_level_values(0)
-
-        if df.empty:
-            print(f"Skipping {ticker}: no downloaded rows")
-            continue
-
-        df = df.reset_index()
-
-        df["tic"] = ticker
-
-        df = df.rename(columns={
-            "Date": "datadate",
-            "Open": "open",
-            "High": "high",
-            "Low": "low",
-            "Close": "close",
-            "Adj Close": "adjcp",
-            "Volume": "volume"
-        })
-
-        df["datadate"] = pd.to_datetime(df["datadate"])
-
-        all_data.append(df)
-
-    final_df = pd.concat(all_data, ignore_index=True)
-
-    final_df = final_df.sort_values(
-        ["datadate", "tic"]
-    ).reset_index(drop=True)
-
-    return final_df
+    frame = load_market_data(tickers, start, end)
+    print(f"Loaded {len(frame):,} market rows from MongoDB", flush=True)
+    return frame
 
 
 # =========================================================
@@ -185,6 +143,14 @@ def download_data(tickers, start, end):
 # =========================================================
 
 def add_technical_indicators(df):
+
+    indicator_columns = ["macd", "rsi", "cci", "adx"]
+    if all(column in df.columns for column in indicator_columns):
+        stored = df.sort_values(
+            ["datadate", "tic"]
+        ).reset_index(drop=True)
+        if stored[indicator_columns].notna().all().all():
+            return stored.bfill()
 
     dfs = []
 

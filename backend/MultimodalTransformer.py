@@ -3,8 +3,6 @@ from __future__ import annotations
 import argparse
 import numpy as np
 import pandas as pd
-import yfinance as yf
-import finnhub
 import torch
 import torch.nn as nn
 
@@ -30,6 +28,7 @@ from ta.trend import MACD, CCIIndicator, ADXIndicator
 from ta.momentum import RSIIndicator
 
 from mlflow_tracking import log_artifact, log_metrics, start_run
+from mongodb_data import load_market_data, load_news_data
 
 
 # =========================================================
@@ -79,8 +78,6 @@ PRICE_FEATURES = [
     "cci",
     "adx"
 ]
-
-FINNHUB_API_KEY = "d7v50j9r01qp7l712mq0d7v50j9r01qp7l712mqg"
 
 FINBERT_MODEL = "ProsusAI/finbert"
 FINBERT_REVISION = "7db323f79b751944bcfa66298ec06977e4518306"
@@ -152,15 +149,6 @@ class TrainingProgressCallback(BaseCallback):
 
 
 # =========================================================
-# FINNHUB
-# =========================================================
-
-finnhub_client = finnhub.Client(
-    api_key=FINNHUB_API_KEY
-)
-
-
-# =========================================================
 # FINBERT
 # =========================================================
 
@@ -189,54 +177,9 @@ print(f"FinBERT device: {DEVICE}", flush=True)
 
 def download_price_data():
 
-    all_data = []
-
-    for ticker_number, ticker in enumerate(TICKERS, start=1):
-
-        print(
-            f"Downloading {ticker} "
-            f"({ticker_number}/{len(TICKERS)})",
-            flush=True
-        )
-
-        df = yf.download(
-            ticker,
-            start=START_DATE,
-            end=END_DATE,
-            auto_adjust=False
-        )
-
-        if isinstance(df.columns, pd.MultiIndex):
-            df.columns = df.columns.get_level_values(0)
-
-        if df.empty:
-            continue
-
-        df = df.reset_index()
-
-        df["tic"] = ticker
-
-        df = df.rename(columns={
-            "Date": "datadate",
-            "Open": "open",
-            "High": "high",
-            "Low": "low",
-            "Close": "close",
-            "Adj Close": "adjcp",
-            "Volume": "volume"
-        })
-
-        df["datadate"] = pd.to_datetime(df["datadate"])
-
-        all_data.append(df)
-
-    final_df = pd.concat(all_data)
-
-    final_df = final_df.sort_values(
-        ["datadate", "tic"]
-    )
-
-    return final_df
+    frame = load_market_data(TICKERS, START_DATE, END_DATE)
+    print(f"Loaded {len(frame):,} market rows from MongoDB", flush=True)
+    return frame
 
 
 # =========================================================
@@ -246,35 +189,41 @@ def download_price_data():
 
 def add_technical_indicators(df):
 
-    dfs = []
+    indicator_columns = ["macd", "rsi", "cci", "adx"]
+    if (
+        all(column in df.columns for column in indicator_columns)
+        and df[indicator_columns].notna().all().all()
+    ):
+        final_df = df.copy()
+    else:
+        dfs = []
 
-    for ticker in df.tic.unique():
+        for ticker in df.tic.unique():
+            ticker_df = df[df.tic == ticker].copy()
 
-        ticker_df = df[df.tic == ticker].copy()
+            ticker_df["macd"] = MACD(
+                close=ticker_df["adjcp"]
+            ).macd()
 
-        ticker_df["macd"] = MACD(
-            close=ticker_df["adjcp"]
-        ).macd()
+            ticker_df["rsi"] = RSIIndicator(
+                close=ticker_df["adjcp"]
+            ).rsi()
 
-        ticker_df["rsi"] = RSIIndicator(
-            close=ticker_df["adjcp"]
-        ).rsi()
+            ticker_df["cci"] = CCIIndicator(
+                high=ticker_df["high"],
+                low=ticker_df["low"],
+                close=ticker_df["adjcp"]
+            ).cci()
 
-        ticker_df["cci"] = CCIIndicator(
-            high=ticker_df["high"],
-            low=ticker_df["low"],
-            close=ticker_df["adjcp"]
-        ).cci()
+            ticker_df["adx"] = ADXIndicator(
+                high=ticker_df["high"],
+                low=ticker_df["low"],
+                close=ticker_df["adjcp"]
+            ).adx()
 
-        ticker_df["adx"] = ADXIndicator(
-            high=ticker_df["high"],
-            low=ticker_df["low"],
-            close=ticker_df["adjcp"]
-        ).adx()
+            dfs.append(ticker_df)
 
-        dfs.append(ticker_df)
-
-    final_df = pd.concat(dfs)
+        final_df = pd.concat(dfs)
 
     # =====================================================
     # FIX 1: REMOVE INF VALUES
@@ -313,40 +262,23 @@ def add_technical_indicators(df):
 
 def fetch_news_for_ticker(ticker):
 
-    print(f"Fetching news for {ticker}", flush=True)
-
-    news = finnhub_client.company_news(
-        ticker,
-        _from=START_DATE,
-        to=END_DATE
-    )
+    print(f"Reading news for {ticker} from MongoDB", flush=True)
+    news = load_news_data(ticker, START_DATE, END_DATE)
 
     print(
-        f"Fetched {len(news):,} articles",
+        f"Loaded {len(news):,} articles",
         flush=True
     )
 
     records = []
 
-    for article in news:
-
-        headline = article.get("headline", "")
-
-        timestamp = article.get("datetime", None)
-
-        if timestamp is None:
+    for article in news.itertuples(index=False):
+        headline = article.headline
+        if not isinstance(headline, str) or not headline.strip():
             continue
-
-        if len(headline.strip()) == 0:
-            continue
-
-        date = pd.to_datetime(
-            timestamp,
-            unit="s"
-        ).normalize()
 
         records.append({
-            "datadate": date,
+            "datadate": article.datadate,
             "tic": ticker,
             "headline": headline
         })

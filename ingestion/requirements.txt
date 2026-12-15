@@ -1,0 +1,8 @@
+certifi
+finnhub-python
+numpy
+pandas
+pymongo
+python-dotenv
+ta
+yfinance
