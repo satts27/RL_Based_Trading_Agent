@@ -8,7 +8,7 @@ WORKDIR /app
 COPY backend/requirements-dashboard.txt .
 RUN python -m pip install --no-cache-dir -r requirements-dashboard.txt
 
-COPY backend/dashboard_backend.py backend/mongodb_data.py ./
+COPY backend/dashboard_backend.py backend/mongodb_data.py backend/prometheus_metrics.py ./
 
 EXPOSE 5000
 

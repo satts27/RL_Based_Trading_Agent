@@ -4,8 +4,10 @@ from flask import Flask, jsonify, request
 
 try:
     from .dashboard_backend import PREDICTIONS_PATH, frame_to_records, run_predictions
+    from .prometheus_metrics import install_metrics
 except ImportError:
     from dashboard_backend import PREDICTIONS_PATH, frame_to_records, run_predictions
+    from prometheus_metrics import install_metrics
 
 
 app = Flask(__name__)
@@ -27,3 +29,6 @@ def predict():
         "rows": frame_to_records(predictions_df),
         "saved_to": str(PREDICTIONS_PATH),
     })
+
+
+install_metrics(app, "inference")
