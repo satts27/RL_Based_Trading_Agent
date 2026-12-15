@@ -28,7 +28,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install test dependencies
-        run: python -m pip install -r ingestion/requirements.txt
+        run: python -m pip install -r ingestion/requirements.txt -r backend/requirements-dashboard.txt
 
       - name: Install Ansible
         run: python -m pip install -r ansible/requirements.txt
@@ -46,17 +46,17 @@ jobs:
         run: python -m unittest discover -s backend/tests -v
 
       - name: Set up QEMU
-        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
         id: qemu
         uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
-        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
         id: buildx
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to Docker Hub
-        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
         id: docker_login
         uses: docker/login-action@v3
         with:
@@ -64,7 +64,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_PASSWORD }}
 
       - name: Prepare API image tags
-        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
         id: meta_api
         uses: docker/metadata-action@v5
         with:
@@ -74,7 +74,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push API image
-        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
         id: push_api
         uses: docker/build-push-action@v6
         with:
@@ -88,7 +88,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=api
 
       - name: Prepare frontend image tags
-        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
         id: meta_frontend
         uses: docker/metadata-action@v5
         with:
@@ -98,7 +98,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push frontend image
-        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
         id: push_frontend
         uses: docker/build-push-action@v6
         with:
@@ -114,7 +114,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=frontend
 
       - name: Prepare inference image tags
-        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
         id: meta_inference
         uses: docker/metadata-action@v5
         with:
@@ -124,7 +124,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push inference image
-        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
         id: push_inference
         uses: docker/build-push-action@v6
         with:

@@ -164,8 +164,8 @@ Stop the services with `docker compose down`.
 
 ### Run the Flask API on Kubernetes
 
-The initial Kubernetes setup deploys the Flask dashboard API with two replicas.
-Its HPA scales from 2 to 5 replicas when average CPU usage exceeds 70% of the
+The initial Kubernetes setup deploys the Flask dashboard API with one replica.
+Its HPA scales from 1 to 5 replicas when average CPU usage exceeds 70% of the
 requested CPU. CPU requests and limits are configured on the Deployment, and
 the HPA requires Metrics Server to be installed in the cluster. For Minikube,
 enable it with `minikube addons enable metrics-server`; for other local
@@ -186,11 +186,22 @@ minikube image load rl-trading-api:dev
 kind load docker-image rl-trading-api:dev
 ```
 
+Build and load the local inference image as well. It includes the default A2C
+policy and transformer checkpoint used by the prediction endpoint:
+
+```bash
+docker build -f backend/Dockerfile.inference -t rl-trading-inference:dev .
+minikube image load rl-trading-inference:dev
+# or
+kind load docker-image rl-trading-inference:dev
+```
+
 Create a Kubernetes Secret from the private `.env` file (which must contain
 `MONGODB_URI`), then apply the manifests:
 
 ```bash
 kubectl create secret generic rl-trading-secrets \
+  --namespace default \
   --from-env-file=.env \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f k8s/
@@ -199,9 +210,9 @@ kubectl apply -f k8s/
 Access the API locally and check the rollout and autoscaler:
 
 ```bash
-kubectl port-forward service/rl-trading-api 5000:5000
-kubectl rollout status deployment/rl-trading-api
-kubectl get hpa rl-trading-api --watch
+kubectl --namespace default port-forward service/rl-trading-api 5000:5000
+kubectl --namespace default rollout status deployment/rl-trading-api
+kubectl --namespace default get hpa rl-trading-api --watch
 ```
 
 Deployments use a rolling update with `maxUnavailable: 0`, one extra surge pod,
@@ -212,14 +223,86 @@ before considering the update complete:
 ```bash
 docker build -f backend/Dockerfile -t rl-trading-api:dev-v2 .
 # Load rl-trading-api:dev-v2 into Minikube or kind if applicable.
-kubectl set image deployment/rl-trading-api \
+kubectl --namespace default set image deployment/rl-trading-api \
   api=rl-trading-api:dev-v2
-kubectl rollout status deployment/rl-trading-api
+kubectl --namespace default rollout status deployment/rl-trading-api
 ```
 
 The API is the first HPA target because it is part of the default Compose
-stack. The optional inference service can be added as a separate workload once
-its model-memory and scaling requirements are defined.
+stack. It forwards predictions to a separate inference Deployment; apply the
+included inference manifest after building and loading its image.
+
+### Monitor the Kubernetes app with Prometheus and Grafana
+
+The Flask API and optional inference service expose Prometheus metrics at
+`/metrics`. The API metrics include request volume, status, and latency;
+MongoDB operation latency and errors; ingestion freshness and last-run counts;
+and policy/transformer cache activity and load duration. Prometheus labels use
+Flask route templates rather than ticker symbols or request IDs. The scrape
+endpoint refreshes ingestion-run metrics from MongoDB at most once per minute.
+
+For Kubernetes, use the Prometheus Community `kube-prometheus-stack` Helm
+chart. It installs Prometheus, Grafana, Alertmanager, kube-state-metrics, and
+node-exporter. The included ServiceMonitors scrape the API, and the Grafana
+dashboard and Prometheus alert rules are provisioned from `k8s/monitoring/`.
+The optional inference ServiceMonitor starts scraping when an inference
+Service with the expected label and `http` port is deployed.
+
+Create a namespace and a private Grafana admin Secret. Replace the example
+password before running the command; do not commit the Secret:
+
+```bash
+kubectl create namespace monitoring \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl create secret generic grafana-admin \
+  --namespace monitoring \
+  --from-literal=admin-user=admin \
+  --from-literal=admin-password='<replace-with-a-private-password>' \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
+
+For the local Grafana login, retrieve the password from the Secret:
+
+```bash
+kubectl get secret grafana-admin --namespace monitoring \
+  -o jsonpath='{.data.admin-password}' | base64 --decode
+echo
+```
+
+Install the chart, then apply the application monitoring resources:
+
+```bash
+helm repo add prometheus-community \
+  https://prometheus-community.github.io/helm-charts
+helm repo update
+helm upgrade --install monitoring \
+  prometheus-community/kube-prometheus-stack \
+  --namespace monitoring \
+  --create-namespace \
+  --values k8s/monitoring/values.yaml
+kubectl apply \
+  -f k8s/monitoring/api-servicemonitor.yaml \
+  -f k8s/monitoring/alerts.yaml \
+  -f k8s/monitoring/dashboard.yaml
+```
+
+With the API port-forward running from the previous section, verify its
+exporter directly at http://localhost:5000/metrics.
+
+The chart's kube-state-metrics and node-exporter provide Kubernetes workload,
+pod, node, and HPA visibility; the existing Metrics Server is still needed for
+the CPU-based HPA itself. Access Grafana and Prometheus with port forwarding:
+
+```bash
+kubectl --namespace monitoring port-forward service/monitoring-grafana 3001:80
+kubectl --namespace monitoring port-forward \
+  service/monitoring-kube-prometheus-prometheus 9091:9090
+```
+
+Open Grafana at http://localhost:3001 and sign in with the Secret credentials.
+Prometheus targets can be checked at http://localhost:9091/targets. The alert
+rules are evaluated by Prometheus; configure an Alertmanager receiver later if
+you want notifications sent to email or chat.
 
 ### Train the models
 
