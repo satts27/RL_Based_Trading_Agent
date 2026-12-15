@@ -10,7 +10,7 @@ permissions:
 jobs:
   test-and-notify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 90
     env:
       SMTP_HOST: ${{ vars.SMTP_HOST }}
       SMTP_PORT: ${{ vars.SMTP_PORT || '587' }}
@@ -45,9 +45,102 @@ jobs:
         if: always()
         run: python -m unittest discover -s backend/tests -v
 
+      - name: Set up QEMU
+        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        id: qemu
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        id: buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        id: docker_login
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+
+      - name: Prepare API image tags
+        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        id: meta_api
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/rl-based-trading-agent-api
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push API image
+        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        id: push_api
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta_api.outputs.tags }}
+          labels: ${{ steps.meta_api.outputs.labels }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+      - name: Prepare frontend image tags
+        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        id: meta_frontend
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/rl-based-trading-agent-frontend
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push frontend image
+        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        id: push_frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            VITE_API_BASE=http://127.0.0.1:5000
+          push: true
+          tags: ${{ steps.meta_frontend.outputs.tags }}
+          labels: ${{ steps.meta_frontend.outputs.labels }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+      - name: Prepare inference image tags
+        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        id: meta_inference
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/rl-based-trading-agent-inference
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push inference image
+        if: github.event_name == 'push' && steps.ingestion_tests.outcome == 'success' && steps.backend_tests.outcome == 'success'
+        id: push_inference
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile.inference
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta_inference.outputs.tags }}
+          labels: ${{ steps.meta_inference.outputs.labels }}
+          cache-from: type=gha,scope=inference
+          cache-to: type=gha,mode=max,scope=inference
+
       - name: Email test results
         if: always()
         env:
           JOB_STATUS: ${{ job.status }}
           TEST_OUTCOME: ingestion=${{ steps.ingestion_tests.outcome || 'not_run' }}; backend=${{ steps.backend_tests.outcome || 'not_run' }}
+          PUBLISH_OUTCOME: qemu=${{ steps.qemu.outcome || 'not_run' }}; buildx=${{ steps.buildx.outcome || 'not_run' }}; login=${{ steps.docker_login.outcome || 'not_run' }}; api=${{ steps.push_api.outcome || 'not_run' }}; frontend=${{ steps.push_frontend.outcome || 'not_run' }}; inference=${{ steps.push_inference.outcome || 'not_run' }}
         run: python ingestion/email_notification.py

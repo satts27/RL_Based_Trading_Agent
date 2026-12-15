@@ -159,6 +159,7 @@ class NightlyIngestionTests(unittest.TestCase):
             "SMTP_TO": "recipient@example.test",
             "JOB_STATUS": "success",
             "TEST_OUTCOME": "ingestion=success; backend=success",
+            "PUBLISH_OUTCOME": "api=success; frontend=success; inference=success",
             "GITHUB_WORKFLOW": "Push tests and email update",
             "GITHUB_REPOSITORY": "example/trading-agent",
             "GITHUB_RUN_ID": "42",
@@ -182,6 +183,10 @@ class NightlyIngestionTests(unittest.TestCase):
         self.assertEqual(
             message["Subject"],
             "Push tests and email update: success",
+        )
+        self.assertIn(
+            "Docker image publish: api=success; frontend=success; inference=success",
+            message.get_content(),
         )
         self.assertIn(
             "Tests: ingestion=success; backend=success",

@@ -1,0 +1,17 @@
+.git
+.venv
+**/.venv
+**/__pycache__
+**/*.py[cod]
+.env
+**/.env
+ansible/group_vars/all/vault.yml
+node_modules/
+frontend/node_modules/
+backend/models/
+backend/outputs/
+backend/mlflow.db
+backend/mlruns/
+backend/tests/
+frontend/.output/
+frontend/dist/

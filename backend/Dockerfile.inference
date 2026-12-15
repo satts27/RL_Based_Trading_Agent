@@ -1,0 +1,21 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY backend/requirements-dashboard.txt backend/requirements-inference.txt ./
+RUN python -m pip install --no-cache-dir -r requirements-inference.txt
+
+COPY backend/dashboard_backend.py \
+     backend/inference_service.py \
+     backend/mongodb_data.py \
+     backend/MultiModal_Prediction.py \
+     backend/MultimodalTransformer.py \
+     backend/mlflow_tracking.py \
+     ./
+
+EXPOSE 5001
+
+CMD ["gunicorn", "--bind", "0.0.0.0:5001", "--workers", "1", "--threads", "2", "--timeout", "900", "inference_service:app"]

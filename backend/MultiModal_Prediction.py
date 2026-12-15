@@ -67,21 +67,20 @@ def build_recent_news_embeddings(ticker, start_date, end_date):
             columns=["datadate", "tic", "embedding"]
         )
 
+    news_df["embedding"] = list(
+        multimodal.generate_finbert_embeddings(news_df["headline"].tolist())
+    )
+
     rows = []
 
     grouped = news_df.groupby(["datadate", "tic"])
 
     for (date, symbol), group in grouped:
 
-        headline_embeddings = [
-            multimodal.generate_finbert_embedding(headline)
-            for headline in group["headline"]
-        ]
-
         rows.append({
             "datadate": date,
             "tic": symbol,
-            "embedding": np.mean(headline_embeddings, axis=0),
+            "embedding": np.mean(group["embedding"].tolist(), axis=0),
         })
 
     return pd.DataFrame(rows)

@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import json
+import os
 from datetime import datetime
 from pathlib import Path
+from urllib import error as url_error
+from urllib import request as url_request
 
 import numpy as np
 import pandas as pd
@@ -48,6 +52,7 @@ SUMMARY_FILES = {
 BENCHMARK_RESULTS_PATH = OUTPUT_DIR / "benchmark_comparison_results.csv"
 CURVES_PATH = OUTPUT_DIR / "benchmark_equity_drawdown_curves.csv"
 PREDICTIONS_PATH = OUTPUT_DIR / "multimodal_daily_predictions.csv"
+INFERENCE_SERVICE_URL = os.getenv("INFERENCE_SERVICE_URL")
 
 app = Flask(__name__)
 
@@ -376,6 +381,31 @@ def dashboard_snapshot():
 def predict():
 
     payload = get_payload()
+
+    if INFERENCE_SERVICE_URL:
+        inference_request = url_request.Request(
+            f"{INFERENCE_SERVICE_URL.rstrip('/')}/predict",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with url_request.urlopen(inference_request, timeout=900) as response:
+                return (
+                    response.read(),
+                    response.status,
+                    {"Content-Type": response.headers.get("Content-Type", "application/json")},
+                )
+        except url_error.HTTPError as error:
+            return (
+                error.read(),
+                error.code,
+                {"Content-Type": error.headers.get("Content-Type", "application/json")},
+            )
+        except (url_error.URLError, TimeoutError):
+            app.logger.exception("Prediction inference service request failed.")
+            return jsonify({"error": "Prediction service is currently unavailable."}), 503
+
     predictions_df = run_predictions(payload)
 
     return jsonify({

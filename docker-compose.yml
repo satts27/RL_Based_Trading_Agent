@@ -1,0 +1,69 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file:
+      - .env
+    environment:
+      FINNHUB_API_KEY: ""
+      INFERENCE_SERVICE_URL: http://inference:5001
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - ./backend/models:/app/models:ro
+      - ./backend/outputs:/app/outputs
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/health', timeout=2)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  inference:
+    profiles:
+      - inference
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.inference
+    env_file:
+      - .env
+    environment:
+      FINNHUB_API_KEY: ""
+      HF_HOME: /root/.cache/huggingface
+    volumes:
+      - ./backend/models:/app/models:ro
+      - ./backend/outputs:/app/outputs
+      - huggingface_cache:/root/.cache/huggingface
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/health', timeout=2)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE: http://127.0.0.1:5000
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5174:5173"
+    restart: unless-stopped
+
+volumes:
+  huggingface_cache:

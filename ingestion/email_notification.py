@@ -24,6 +24,7 @@ def build_message(status: str) -> EmailMessage:
                 f"Workflow: {workflow}",
                 f"Workflow status: {status}",
                 f"Tests: {os.getenv('TEST_OUTCOME', 'not_run')}",
+                f"Docker image publish: {os.getenv('PUBLISH_OUTCOME', 'not_run')}",
                 f"Repository: {repository}",
                 f"Branch: {os.getenv('GITHUB_REF_NAME', 'unknown')}",
                 f"Commit: {os.getenv('GITHUB_SHA', 'unknown')}",

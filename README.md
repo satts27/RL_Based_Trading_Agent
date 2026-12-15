@@ -131,6 +131,37 @@ news from MongoDB. Configure `MONGODB_URI` in the repository-root `.env` file;
 `MONGODB_DATABASE` defaults to `mlops_repe`. Set `FINNHUB_API_KEY` there for
 the ingestion job to collect news. Keep `.env` private and do not commit it.
 
+### Run the dashboard with Docker Compose
+
+Generate the local `.env` from the encrypted Ansible Vault before starting the
+containers:
+
+```bash
+ansible-playbook ansible/playbooks/configure_local.yml --ask-vault-pass
+docker compose up --build
+```
+
+Open http://localhost:5174 for the dashboard; the API is available at
+http://localhost:5000. Compose runs the Flask API and frontend while continuing
+to use the configured MongoDB Atlas database; it does not start a MongoDB
+container. The API reads local model files and dashboard outputs through bind
+mounts, so those artifacts remain outside the images. The default setup keeps
+PyTorch and other inference dependencies out of the dashboard API image. The
+optional inference image uses CPU-only PyTorch to avoid NVIDIA CUDA libraries.
+To enable that prediction service, start Compose with:
+
+```bash
+docker compose --profile inference up --build
+```
+
+FinBERT's public weights are downloaded on the first prediction and cached in
+the `huggingface_cache` Docker volume. The cache survives container recreation
+and `docker compose down`; `docker compose down -v` removes it.
+The inference worker batches headline encoding and keeps generated embeddings
+in memory, so repeated predictions can reuse them until that worker restarts.
+
+Stop the services with `docker compose down`.
+
 ### Train the models
 
 Before training, populate MongoDB with enough historical data. From the
@@ -164,12 +195,23 @@ Before enabling it, add these values under **Settings → Secrets and variables 
 ### Push tests and email updates
 
 The workflow at `.github/workflows/push-tests-email.yml` runs the ingestion and
-backend tests on every push, then emails their outcomes and a link to the run.
+backend tests on every push. If both pass, it builds and pushes the API,
+frontend, and inference images for `linux/amd64` and `linux/arm64`. It then
+emails the test and image-publish outcomes with a link to the run. Manual
+workflow dispatch runs the tests and sends an email but does not publish images.
+
 Add these under **Settings → Secrets and variables → Actions**:
 
 - Repository variable `SMTP_HOST` and optionally `SMTP_PORT` (defaults to `587`)
 - Repository secrets `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_TO`
 - Optional repository secret `SMTP_FROM` (defaults to `SMTP_USERNAME`)
+- Repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_PASSWORD` (a Docker Hub
+  access token is recommended for the password)
+
+Create these Docker Hub repositories under `DOCKERHUB_USERNAME`:
+`rl-based-trading-agent-api`, `rl-based-trading-agent-frontend`, and
+`rl-based-trading-agent-inference`. Every push publishes a `sha-<short-sha>` tag;
+the default branch also updates `latest`.
 
 Set `SMTP_TO` to the intended recipient and use your mail provider's SMTP host
 and an app password or SMTP-specific credential for `SMTP_PASSWORD`. Keep the

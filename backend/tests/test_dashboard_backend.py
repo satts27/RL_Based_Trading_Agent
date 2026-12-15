@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from urllib.error import URLError
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -76,6 +77,47 @@ class DashboardMongoTests(unittest.TestCase):
             response.get_json()["latest_run"]["status"],
             "completed",
         )
+
+    def test_predict_forwards_requests_to_the_configured_inference_service(self):
+        payload = {"ticker": "AAPL"}
+        upstream = Mock()
+        upstream.__enter__ = Mock(return_value=upstream)
+        upstream.__exit__ = Mock(return_value=False)
+        upstream.read.return_value = b'{"rows":[],"saved_to":"outputs/predictions.csv"}'
+        upstream.status = 200
+        upstream.headers = {"Content-Type": "application/json"}
+
+        with patch.object(
+            dashboard_backend,
+            "INFERENCE_SERVICE_URL",
+            "http://inference:5001",
+        ), patch.object(
+            dashboard_backend.url_request,
+            "urlopen",
+            return_value=upstream,
+        ) as urlopen:
+            response = self.client.post("/api/predict", json=payload)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["rows"], [])
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "http://inference:5001/predict")
+        self.assertEqual(request.data, b'{"ticker": "AAPL"}')
+
+    def test_predict_reports_an_unavailable_inference_service(self):
+        with patch.object(
+            dashboard_backend,
+            "INFERENCE_SERVICE_URL",
+            "http://inference:5001",
+        ), patch.object(
+            dashboard_backend.url_request,
+            "urlopen",
+            side_effect=URLError("connection refused"),
+        ):
+            response = self.client.post("/api/predict", json={"ticker": "AAPL"})
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("unavailable", response.get_json()["error"])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+from collections import OrderedDict
+from threading import RLock
 import numpy as np
 import pandas as pd
 import torch
@@ -169,6 +171,10 @@ finbert_model.eval()
 
 print(f"FinBERT device: {DEVICE}", flush=True)
 
+_FINBERT_EMBEDDING_CACHE: OrderedDict[str, np.ndarray] = OrderedDict()
+_FINBERT_EMBEDDING_CACHE_LIMIT = 10_000
+_FINBERT_EMBEDDING_CACHE_LOCK = RLock()
+
 
 # =========================================================
 # DOWNLOAD PRICE DATA
@@ -291,23 +297,53 @@ def fetch_news_for_ticker(ticker):
 # =========================================================
 
 
+def generate_finbert_embeddings(texts, batch_size=16):
+    texts = tuple(texts)
+    if not texts:
+        return np.empty(
+            (0, finbert_model.config.hidden_size),
+            dtype=np.float32,
+        )
+
+    resolved_embeddings = {}
+    missing_texts = []
+    with _FINBERT_EMBEDDING_CACHE_LOCK:
+        for text in dict.fromkeys(texts):
+            cached_embedding = _FINBERT_EMBEDDING_CACHE.get(text)
+            if cached_embedding is None:
+                missing_texts.append(text)
+            else:
+                _FINBERT_EMBEDDING_CACHE.move_to_end(text)
+                resolved_embeddings[text] = cached_embedding
+
+    for start in range(0, len(missing_texts), batch_size):
+        batch_texts = missing_texts[start:start + batch_size]
+        inputs = finbert_tokenizer(
+            batch_texts,
+            return_tensors="pt",
+            truncation=True,
+            padding=True,
+            max_length=128,
+        ).to(DEVICE)
+
+        with torch.inference_mode():
+            outputs = finbert_model(**inputs)
+
+        batch_embeddings = outputs.last_hidden_state[:, 0, :].cpu().numpy()
+        for text, embedding in zip(batch_texts, batch_embeddings):
+            embedding = np.asarray(embedding, dtype=np.float32)
+            resolved_embeddings[text] = embedding
+            with _FINBERT_EMBEDDING_CACHE_LOCK:
+                _FINBERT_EMBEDDING_CACHE[text] = embedding
+                _FINBERT_EMBEDDING_CACHE.move_to_end(text)
+                if len(_FINBERT_EMBEDDING_CACHE) > _FINBERT_EMBEDDING_CACHE_LIMIT:
+                    _FINBERT_EMBEDDING_CACHE.popitem(last=False)
+
+    return np.stack([resolved_embeddings[text] for text in texts])
+
+
 def generate_finbert_embedding(text):
-
-    inputs = finbert_tokenizer(
-        text,
-        return_tensors="pt",
-        truncation=True,
-        padding=True,
-        max_length=128
-    ).to(DEVICE)
-
-    with torch.no_grad():
-
-        outputs = finbert_model(**inputs)
-
-    cls_embedding = outputs.last_hidden_state[:, 0, :]
-
-    return cls_embedding.squeeze(0).cpu().numpy()
+    return generate_finbert_embeddings([text])[0]
 
 
 # =========================================================

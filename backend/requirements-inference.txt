@@ -1,0 +1,7 @@
+-r requirements-dashboard.txt
+gymnasium
+mlflow-skinny
+stable-baselines3
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+transformers
