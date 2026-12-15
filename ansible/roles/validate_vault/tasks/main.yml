@@ -1,0 +1,48 @@
+---
+- name: Check for the encrypted vault file
+  ansible.builtin.stat:
+    path: "{{ vault_file_path }}"
+  register: vault_file
+
+- name: Require a vault file before configuring the app
+  ansible.builtin.assert:
+    that:
+      - vault_file.stat.exists
+    fail_msg: >-
+      Create ansible/group_vars/all/vault.yml with
+      ansible-vault create before running this playbook.
+    quiet: true
+
+- name: Read the vault file header without displaying its contents
+  ansible.builtin.slurp:
+    src: "{{ vault_file_path }}"
+  register: vault_file_contents
+  no_log: true
+
+- name: Require the secrets file to be encrypted
+  ansible.builtin.assert:
+    that:
+      - (vault_file_contents.content | b64decode).startswith('$ANSIBLE_VAULT;')
+    fail_msg: >-
+      ansible/group_vars/all/vault.yml is not encrypted.
+      Encrypt it with ansible-vault before continuing.
+    quiet: true
+
+- name: Load encrypted secret variables
+  ansible.builtin.include_vars:
+    file: "{{ vault_file_path }}"
+  no_log: true
+
+- name: Require the application secrets
+  ansible.builtin.assert:
+    that:
+      - mongodb_uri is defined
+      - mongodb_uri | length > 0
+      - mongodb_database is defined
+      - mongodb_database | length > 0
+      - finnhub_api_key is defined
+      - finnhub_api_key | length > 0
+    fail_msg: >-
+      The encrypted vault must define mongodb_uri, mongodb_database,
+      and finnhub_api_key.
+    quiet: true

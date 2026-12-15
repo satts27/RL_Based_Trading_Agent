@@ -3,4 +3,6 @@
 .env
 *.py[cod]
 __pycache__/
+ansible/.vault_pass
+*.retry
 /backend/outputs/*.csv

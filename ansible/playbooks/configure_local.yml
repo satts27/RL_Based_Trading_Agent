@@ -1,0 +1,11 @@
+---
+- name: Configure local project environment from Ansible Vault
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    project_root: "{{ playbook_dir }}/../.."
+    vault_file_path: "{{ playbook_dir }}/../group_vars/all/vault.yml"
+  roles:
+    - validate_vault
+    - app_environment

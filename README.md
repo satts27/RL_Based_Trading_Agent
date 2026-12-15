@@ -179,6 +179,41 @@ For MongoDB Atlas, configure network access for the runner. GitHub-hosted runner
 IP addresses change, so use a self-hosted runner with stable egress or another
 restricted network option rather than leaving broad access enabled.
 
+### Ansible roles and Vault
+
+Ansible can run locally on macOS; no Ubuntu VM is required for this setup.
+Install Ansible in the active Python environment:
+
+```bash
+python -m pip install -r ansible/requirements.txt
+ansible localhost -i ansible/inventory/local.yml -c local -m ansible.builtin.ping
+```
+
+Create the encrypted secrets file:
+
+```bash
+ansible-vault create ansible/group_vars/all/vault.yml
+```
+
+In the editor, add the keys shown in
+`ansible/group_vars/all/vault.yml.example` and copy your secret values locally.
+Choose a strong Vault password and keep it outside the repository. The encrypted
+Vault file can be committed; never commit a plaintext secrets file or the Vault
+password.
+
+Run the playbook from the repository root:
+
+```bash
+ansible-playbook ansible/playbooks/configure_local.yml --ask-vault-pass
+```
+
+The `validate_vault` role checks that the secrets file exists, is encrypted, and
+contains the required variables. The `app_environment` role renders the
+repository-root `.env` with file permissions restricted to the current user.
+Running the playbook replaces the existing `.env`, so first make sure the Vault
+contains the correct values. The push workflow also syntax-checks the playbook;
+it does not need or access the Vault secrets.
+
 Training commands run from `backend/` and use MongoDB rather than fetching
 market data from the providers. Activate the virtual environment first, then
 run the desired experiment:

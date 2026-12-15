@@ -1,0 +1,7 @@
+---
+- name: Render the local application environment from Vault
+  ansible.builtin.template:
+    src: app.env.j2
+    dest: "{{ project_root }}/.env"
+    mode: "0600"
+  no_log: true

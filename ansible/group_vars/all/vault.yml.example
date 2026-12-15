@@ -1,0 +1,3 @@
+mongodb_uri: "replace-with-your-mongodb-uri"
+mongodb_database: "mlops_repe"
+finnhub_api_key: "replace-with-your-finnhub-key"
