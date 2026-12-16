@@ -1,0 +1,89 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rl-trading-inference
+  namespace: default
+  labels:
+    app.kubernetes.io/name: rl-trading-inference
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rl-trading-inference
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rl-trading-inference
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: inference
+          image: rl-trading-inference:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 5001
+              protocol: TCP
+          env:
+            - name: MONGODB_URI
+              valueFrom:
+                secretKeyRef:
+                  name: rl-trading-secrets
+                  key: MONGODB_URI
+            - name: MONGODB_DATABASE
+              value: mlops_repe
+            - name: HF_HOME
+              value: /root/.cache/huggingface
+          volumeMounts:
+            - name: huggingface-cache
+              mountPath: /root/.cache/huggingface
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 3Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+      volumes:
+        - name: huggingface-cache
+          emptyDir:
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rl-trading-inference
+  namespace: default
+  labels:
+    app.kubernetes.io/name: rl-trading-inference
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: rl-trading-inference
+  ports:
+    - name: http
+      port: 5001
+      targetPort: http
+      protocol: TCP

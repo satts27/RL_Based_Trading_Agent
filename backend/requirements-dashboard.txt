@@ -5,5 +5,6 @@ gunicorn
 numpy
 pandas
 pymongo
+prometheus-client
 python-dotenv
 ta

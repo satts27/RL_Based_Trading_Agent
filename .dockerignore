@@ -8,8 +8,12 @@
 ansible/group_vars/all/vault.yml
 node_modules/
 frontend/node_modules/
-backend/models/
-backend/outputs/
+backend/models/**
+!backend/models/multimodal/
+!backend/models/multimodal/window_180/
+!backend/models/multimodal/window_180/A2C.zip
+backend/outputs/**
+!backend/outputs/multimodal_transformer_latest.pt
 backend/mlflow.db
 backend/mlruns/
 backend/tests/

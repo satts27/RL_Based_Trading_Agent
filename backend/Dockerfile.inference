@@ -11,10 +11,16 @@ RUN python -m pip install --no-cache-dir --timeout 120 --retries 5 -r requiremen
 COPY backend/dashboard_backend.py \
      backend/inference_service.py \
      backend/mongodb_data.py \
+     backend/prometheus_metrics.py \
      backend/MultiModal_Prediction.py \
      backend/MultimodalTransformer.py \
      backend/mlflow_tracking.py \
      ./
+
+COPY backend/models/multimodal/window_180/A2C.zip \
+     /app/models/multimodal/window_180/A2C.zip
+COPY backend/outputs/multimodal_transformer_latest.pt \
+     /app/outputs/multimodal_transformer_latest.pt
 
 EXPOSE 5001
 

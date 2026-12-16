@@ -8,6 +8,7 @@ mlflow
 numpy
 pandas
 pymongo
+prometheus-client
 python-dotenv
 stable-baselines3
 ta

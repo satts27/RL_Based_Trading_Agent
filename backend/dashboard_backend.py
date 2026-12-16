@@ -4,6 +4,8 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
+from threading import Lock
+from time import monotonic, perf_counter
 from urllib import error as url_error
 from urllib import request as url_request
 
@@ -22,8 +24,24 @@ from pymongo.errors import PyMongoError
 
 if __package__:
     from .mongodb_data import get_mongo_database, load_market_data, load_news_data
+    from .prometheus_metrics import (
+        MODEL_CACHE_ENTRIES,
+        MODEL_CACHE_EVENTS,
+        MODEL_LOAD_DURATION,
+        install_metrics,
+        observe_mongodb_operation,
+        set_ingestion_metrics,
+    )
 else:
     from mongodb_data import get_mongo_database, load_market_data, load_news_data
+    from prometheus_metrics import (
+        MODEL_CACHE_ENTRIES,
+        MODEL_CACHE_EVENTS,
+        MODEL_LOAD_DURATION,
+        install_metrics,
+        observe_mongodb_operation,
+        set_ingestion_metrics,
+    )
 
 
 # =========================================================
@@ -77,6 +95,42 @@ def add_cors_headers(response):
 _prediction_module = None
 _model_cache = {}
 _transformer_cache = {}
+_ingestion_metrics_lock = Lock()
+_ingestion_metrics_last_refresh = 0.0
+
+
+def refresh_ingestion_metrics():
+
+    global _ingestion_metrics_last_refresh
+
+    now = monotonic()
+    if now - _ingestion_metrics_last_refresh < 60:
+        return
+    if not _ingestion_metrics_lock.acquire(blocking=False):
+        return
+
+    try:
+        now = monotonic()
+        if now - _ingestion_metrics_last_refresh < 60:
+            return
+
+        database = get_mongo_database()
+        with observe_mongodb_operation("ingestion_status_query"):
+            latest_run = database.ingestion_runs.find_one(
+                {}, {"_id": 0}, sort=[("started_at", -1)]
+            )
+        with observe_mongodb_operation("ingestion_success_query"):
+            latest_successful_run = database.ingestion_runs.find_one(
+                {"status": "completed"},
+                {"_id": 0},
+                sort=[("finished_at", -1)],
+            )
+        set_ingestion_metrics(latest_run, latest_successful_run)
+    except (PyMongoError, RuntimeError):
+        app.logger.exception("Prometheus ingestion metrics refresh failed.")
+    finally:
+        _ingestion_metrics_last_refresh = monotonic()
+        _ingestion_metrics_lock.release()
 
 
 # =========================================================
@@ -226,13 +280,30 @@ def load_prediction_module():
 
     global _prediction_module
 
-    if _prediction_module is None:
+    if _prediction_module is not None:
+        MODEL_CACHE_EVENTS.labels(cache="prediction_module", event="hit").inc()
+        return _prediction_module
+
+    MODEL_CACHE_EVENTS.labels(cache="prediction_module", event="miss").inc()
+    started_at = perf_counter()
+    try:
         if __package__:
             from . import MultiModal_Prediction as predictor
         else:
             import MultiModal_Prediction as predictor
+    except Exception:
+        MODEL_CACHE_EVENTS.labels(
+            cache="prediction_module",
+            event="load_error",
+        ).inc()
+        raise
+    finally:
+        MODEL_LOAD_DURATION.labels(cache="prediction_module").observe(
+            perf_counter() - started_at
+        )
 
-        _prediction_module = predictor
+    _prediction_module = predictor
+    MODEL_CACHE_ENTRIES.labels(cache="prediction_module").set(1)
 
     return _prediction_module
 
@@ -241,24 +312,50 @@ def load_cached_model(predictor, model_path, algorithm):
 
     cache_key = (str(model_path), algorithm)
 
-    if cache_key not in _model_cache:
-        _model_cache[cache_key] = predictor.MODEL_LOADERS[
-            algorithm
-        ].load(model_path)
+    if cache_key in _model_cache:
+        MODEL_CACHE_EVENTS.labels(cache="policy", event="hit").inc()
+        return _model_cache[cache_key]
 
-    return _model_cache[cache_key]
+    MODEL_CACHE_EVENTS.labels(cache="policy", event="miss").inc()
+    started_at = perf_counter()
+    try:
+        model = predictor.MODEL_LOADERS[algorithm].load(model_path)
+    except Exception:
+        MODEL_CACHE_EVENTS.labels(cache="policy", event="load_error").inc()
+        raise
+    finally:
+        MODEL_LOAD_DURATION.labels(cache="policy").observe(
+            perf_counter() - started_at
+        )
+
+    _model_cache[cache_key] = model
+    MODEL_CACHE_ENTRIES.labels(cache="policy").set(len(_model_cache))
+    return model
 
 
 def load_cached_transformer(predictor, checkpoint_path):
 
     cache_key = str(checkpoint_path)
 
-    if cache_key not in _transformer_cache:
-        _transformer_cache[cache_key] = predictor.load_transformer(
-            checkpoint_path
+    if cache_key in _transformer_cache:
+        MODEL_CACHE_EVENTS.labels(cache="transformer", event="hit").inc()
+        return _transformer_cache[cache_key]
+
+    MODEL_CACHE_EVENTS.labels(cache="transformer", event="miss").inc()
+    started_at = perf_counter()
+    try:
+        transformer = predictor.load_transformer(checkpoint_path)
+    except Exception:
+        MODEL_CACHE_EVENTS.labels(cache="transformer", event="load_error").inc()
+        raise
+    finally:
+        MODEL_LOAD_DURATION.labels(cache="transformer").observe(
+            perf_counter() - started_at
         )
 
-    return _transformer_cache[cache_key]
+    _transformer_cache[cache_key] = transformer
+    MODEL_CACHE_ENTRIES.labels(cache="transformer").set(len(_transformer_cache))
+    return transformer
 
 
 def run_predictions(payload):
@@ -469,9 +566,10 @@ def ingestion_status():
 
     try:
         database = get_mongo_database()
-        run = database.ingestion_runs.find_one(
-            {}, {"_id": 0}, sort=[("started_at", -1)]
-        )
+        with observe_mongodb_operation("ingestion_status_query"):
+            run = database.ingestion_runs.find_one(
+                {}, {"_id": 0}, sort=[("started_at", -1)]
+            )
     except (PyMongoError, RuntimeError) as error:
         app.logger.exception("MongoDB ingestion status read failed.")
         return jsonify({"error": str(error), "source": "mongodb"}), 503
@@ -509,6 +607,9 @@ def files():
         "benchmark_curves": str(CURVES_PATH),
         "predictions": str(PREDICTIONS_PATH),
     })
+
+
+install_metrics(app, "api", refresh_ingestion_metrics)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,11 @@ import certifi
 from dotenv import load_dotenv
 from pymongo import MongoClient
 
+if __package__:
+    from .prometheus_metrics import observe_mongodb_operation
+else:
+    from prometheus_metrics import observe_mongodb_operation
+
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(REPOSITORY_ROOT / ".env")
 
@@ -45,7 +50,8 @@ def get_mongo_database():
         serverSelectionTimeoutMS=10000,
         tlsCAFile=certifi.where(),
     )
-    client.admin.command("ping")
+    with observe_mongodb_operation("connect"):
+        client.admin.command("ping")
     database_name = os.getenv("MONGODB_DATABASE", DEFAULT_DATABASE)
     return client[database_name]
 
@@ -87,7 +93,8 @@ def load_market_data(
     query = {"ticker": {"$in": normalized_tickers}}
     query.update(_date_query("trading_date", start_date, end_date))
 
-    documents = list(get_mongo_database().market_data.find(query))
+    with observe_mongodb_operation("market_data_query"):
+        documents = list(get_mongo_database().market_data.find(query))
     if not documents:
         raise RuntimeError(
             f"No market data found in MongoDB for: {', '.join(normalized_tickers)}."
@@ -136,7 +143,8 @@ def load_news_data(
     query = {"ticker": ticker.strip().upper()}
     query.update(_date_query("published_at", start_date, end_date))
 
-    documents = list(get_mongo_database().news.find(query))
+    with observe_mongodb_operation("news_query"):
+        documents = list(get_mongo_database().news.find(query))
     if not documents:
         return pd.DataFrame(columns=NEWS_COLUMNS)
 

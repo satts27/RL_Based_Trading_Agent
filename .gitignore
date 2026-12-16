@@ -1,5 +1,7 @@
 *.zip
+!backend/models/multimodal/window_180/A2C.zip
 *.pt
+!backend/outputs/multimodal_transformer_latest.pt
 .env
 *.py[cod]
 __pycache__/

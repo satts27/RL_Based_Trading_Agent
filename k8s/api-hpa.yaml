@@ -2,6 +2,7 @@ apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: rl-trading-api
+  namespace: default
   labels:
     app.kubernetes.io/name: rl-trading-api
 spec:
@@ -9,7 +10,7 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: rl-trading-api
-  minReplicas: 2
+  minReplicas: 1
   maxReplicas: 5
   metrics:
     - type: Resource
