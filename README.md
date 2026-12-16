@@ -480,7 +480,5 @@ H_fused = MultiHeadAttention(H_price, H_news, H_news)
 
 | Name                            | Institute      |
 | ------------------------------- | -------------- |
-| Abhay Aggarwal (MT2025701)      | IIIT Bangalore |
-| Akshat Kumar Tiwari (MT2025704) | IIIT Bangalore |
-| Saikat Pal (MT2025723)          | IIIT Bangalore |
 | Surya Ganiga (MT2025728)        | IIIT Bangalore |
+| Saatvik Sinha (MT2025722)       | IIIT Bangalore |
