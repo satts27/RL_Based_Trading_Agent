@@ -31,8 +31,8 @@ export function PriceChart({ data }: { data: MarketHistoryRow[] }) {
         <AreaChart data={data} margin={{ top: 10, right: 12, bottom: 0, left: 0 }}>
           <defs>
             <linearGradient id="px" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--primary)" stopOpacity={0.35} />
-              <stop offset="100%" stopColor="var(--primary)" stopOpacity={0} />
+              <stop offset="0%" stopColor="var(--bull)" stopOpacity={0.35} />
+              <stop offset="100%" stopColor="var(--bull)" stopOpacity={0} />
             </linearGradient>
           </defs>
           <CartesianGrid stroke={grid} strokeDasharray="3 3" vertical={false} />
@@ -43,7 +43,7 @@ export function PriceChart({ data }: { data: MarketHistoryRow[] }) {
             labelFormatter={(l) => `Date: ${l}`}
             formatter={(v: any, n) => [fmtCurrency(Number(v)), n]}
           />
-          <Area type="monotone" dataKey="adj_close" stroke="var(--primary)" strokeWidth={2} fill="url(#px)" name="Adj Close" />
+          <Area type="monotone" dataKey="adj_close" stroke="var(--bull)" strokeWidth={2} fill="url(#px)" name="Adj Close" />
           <Line type="monotone" dataKey="sma_15" stroke="var(--bull)" strokeWidth={1.2} dot={false} name="SMA 15" />
           <Line type="monotone" dataKey="sma_30" stroke="var(--bear)" strokeWidth={1.2} dot={false} name="SMA 30" />
         </AreaChart>
